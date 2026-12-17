@@ -7,7 +7,11 @@ import {
   refreshHealth,
   selectAntigravity,
   selectClaudeCode,
+  selectGemini,
+  selectOllama,
+  selectOpenAi,
   setAgyModel,
+  setOllamaModel,
   signInWithClaude,
   useApiKey,
   useConnection,
@@ -44,6 +48,17 @@ export function Connect() {
 
   if (c.serverUp === null) return null;
   if (c.serverUp === false) return <span className="ai-status off">AI offline: start the server with npm run dev</span>;
+
+  const extraProviderLabel =
+    provider === 'api'
+      ? 'Claude API'
+      : provider === 'openai'
+        ? 'OpenAI'
+        : provider === 'gemini'
+          ? 'Gemini'
+          : provider === 'ollama'
+            ? 'Ollama'
+            : null;
 
   return (
     <div className="connect" ref={box}>
@@ -92,20 +107,20 @@ export function Connect() {
 
         <button
           type="button"
-          className={`agent-more ${open ? 'open' : ''} ${provider === 'api' ? 'on' : ''}`}
+          className={`agent-more ${open ? 'open' : ''} ${extraProviderLabel ? 'on' : ''}`}
           aria-label="AI agent settings"
           aria-expanded={open}
-          title="Agent details, models and API settings"
+          title="Agent details, models, API keys and Ollama"
           onClick={() => {
             const next = !open;
             setOpen(next);
             if (next) void refreshHealth(true);
           }}
         >
-          {provider === 'api' && (
+          {extraProviderLabel && (
             <>
               <span className="agent-dot active" aria-hidden="true" />
-              <span>API</span>
+              <span>{extraProviderLabel}</span>
             </>
           )}
           <ChevronMark />
@@ -122,7 +137,11 @@ function ConnectPanel({ close }: { close: () => void }) {
   const cc = c.health?.claudeCode;
   const agy = c.health?.antigravity;
   const api = c.health?.api;
+  const openai = c.health?.openai;
+  const gemini = c.health?.gemini;
+  const ollama = c.health?.ollama;
   const selectedAgyModel = c.agyModel && agy?.models.some((m) => m.id === c.agyModel) ? c.agyModel : (agy?.model ?? '');
+  const selectedOllamaModel = c.ollamaModel && ollama?.models.includes(c.ollamaModel) ? c.ollamaModel : (ollama?.model ?? '');
 
   return (
     <div className="connect-panel" role="dialog" aria-label="AI agent settings">
@@ -261,6 +280,89 @@ function ConnectPanel({ close }: { close: () => void }) {
             restart <code>npm run dev</code>.
           </p>
         )}
+      </section>
+
+      <section>
+        <div className="agent-sec-head">
+          <h3>OpenAI / Gemini / Ollama</h3>
+          {provider === 'openai' || provider === 'gemini' || provider === 'ollama' ? (
+            <span className="agent-badge active">Active</span>
+          ) : openai?.credentials || gemini?.credentials || (ollama?.running && ollama.models.length > 0) ? (
+            <span className="agent-badge ready">Ready</span>
+          ) : null}
+        </div>
+
+        <div className="extra-providers">
+          {openai?.credentials ? (
+            <div className="extra-provider-row">
+              <span>
+                <strong>OpenAI API</strong> ({openai.model})
+              </span>
+              {provider === 'openai' ? (
+                <button onClick={() => (disconnect(), close())}>Disconnect</button>
+              ) : (
+                <button className="primary" onClick={() => (selectOpenAi(), close())}>
+                  Use
+                </button>
+              )}
+            </div>
+          ) : null}
+
+          {gemini?.credentials ? (
+            <div className="extra-provider-row">
+              <span>
+                <strong>Gemini API</strong> ({gemini.model})
+              </span>
+              {provider === 'gemini' ? (
+                <button onClick={() => (disconnect(), close())}>Disconnect</button>
+              ) : (
+                <button className="primary" onClick={() => (selectGemini(), close())}>
+                  Use
+                </button>
+              )}
+            </div>
+          ) : null}
+
+          {ollama?.running && ollama.models.length > 0 ? (
+            <div className="extra-provider-col">
+              <div className="extra-provider-row">
+                <span>
+                  <strong>Local Ollama</strong>
+                </span>
+                {provider === 'ollama' ? (
+                  <button onClick={() => (disconnect(), close())}>Disconnect</button>
+                ) : (
+                  <button className="primary" onClick={() => (selectOllama(), close())}>
+                    Use
+                  </button>
+                )}
+              </div>
+              <label className="agent-model-field">
+                <span>Ollama model</span>
+                <select
+                  value={selectedOllamaModel}
+                  onChange={(e) => {
+                    setOllamaModel(e.target.value);
+                    if (provider !== 'ollama') selectOllama();
+                  }}
+                >
+                  {ollama.models.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          ) : null}
+
+          {!openai?.credentials && !gemini?.credentials && !(ollama?.running && ollama.models.length > 0) && (
+            <p className="hint">
+              Also supports <code>OPENAI_API_KEY</code> (or OpenRouter via <code>OPENAI_BASE_URL</code>), <code>GEMINI_API_KEY</code>, or local{' '}
+              <code>ollama serve</code> automatically.
+            </p>
+          )}
+        </div>
       </section>
     </div>
   );

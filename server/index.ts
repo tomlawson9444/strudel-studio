@@ -10,6 +10,16 @@ import { structured, describeApiError, MODEL, AiError, type Progress, type Token
 import { ccStatus, ccStartSignIn, ccCancelSignIn, ccStructured, CC_MODEL } from './claudeCode';
 import { agyStatus, agyStructured } from './antigravity';
 import {
+  GEMINI_MODEL,
+  geminiStructured,
+  hasGeminiKey,
+  hasOpenAiKey,
+  ollamaStatus,
+  ollamaStructured,
+  OPENAI_MODEL,
+  openaiStructured,
+} from './openProviders';
+import {
   addSamplePack,
   addSoundFiles,
   deleteSamplePack,
@@ -48,7 +58,7 @@ const hasCredentials = () =>
 
 app.get('/api/health', async (c) => {
   const fresh = c.req.query('fresh') === '1';
-  const [claudeCode, antigravity] = await Promise.all([ccStatus(fresh), agyStatus(fresh)]);
+  const [claudeCode, antigravity, ollama] = await Promise.all([ccStatus(fresh), agyStatus(fresh), ollamaStatus(fresh)]);
   return c.json({
     ok: true,
     model: MODEL,
@@ -57,6 +67,9 @@ app.get('/api/health', async (c) => {
     api: { credentials: hasCredentials(), model: MODEL },
     claudeCode: { ...claudeCode, model: CC_MODEL },
     antigravity,
+    openai: { credentials: hasOpenAiKey(), model: OPENAI_MODEL },
+    gemini: { credentials: hasGeminiKey(), model: GEMINI_MODEL },
+    ollama,
   });
 });
 
@@ -83,6 +96,9 @@ async function runProvider<S extends z.ZodType>(opts: {
   if (opts.provider === 'antigravity') return agyStructured(opts);
   if (opts.provider === 'claude-code') return ccStructured(opts);
   if (opts.provider === 'api') return structured(opts);
+  if (opts.provider === 'openai') return openaiStructured(opts);
+  if (opts.provider === 'gemini') return geminiStructured(opts);
+  if (opts.provider === 'ollama') return ollamaStructured(opts);
   throw new AiError(`Unknown AI agent: ${opts.provider}`, 400);
 }
 
@@ -108,7 +124,18 @@ function aiRoute<S extends z.ZodType>(
       try {
         const provider = c.req.header('x-studio-provider') || 'api';
         const model = c.req.header('x-studio-model') || undefined;
-        const agentName = provider === 'antigravity' ? 'Antigravity' : provider === 'claude-code' ? 'Claude Code' : 'Claude';
+        const agentName =
+          provider === 'antigravity'
+            ? 'Antigravity'
+            : provider === 'claude-code'
+              ? 'Claude Code'
+              : provider === 'openai'
+                ? 'OpenAI'
+                : provider === 'gemini'
+                  ? 'Gemini'
+                  : provider === 'ollama'
+                    ? 'Ollama'
+                    : 'Claude';
         await send('progress', { type: 'status', text: `Contacting ${agentName}…` });
         const onProgress: Progress = (p) => void send('progress', p);
         let usage: TokenUsage | undefined;

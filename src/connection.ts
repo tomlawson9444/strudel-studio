@@ -1,8 +1,8 @@
-// How the app reaches an AI agent: through Claude Code, Antigravity CLI (`agy`),
-// or a Claude API credential on the server. The selection is remembered in this browser.
+// How the app reaches an AI agent: Claude Code, Antigravity (`agy`), Claude API,
+// OpenAI API, Gemini API, or local Ollama. Selection is remembered in this browser.
 import { useSyncExternalStore } from 'react';
 
-export type Provider = 'claude-code' | 'antigravity' | 'api';
+export type Provider = 'claude-code' | 'antigravity' | 'api' | 'openai' | 'gemini' | 'ollama';
 
 export interface AgyModel {
   id: string;
@@ -26,6 +26,9 @@ export interface Health {
     models: AgyModel[];
     error?: string;
   };
+  openai: { credentials: boolean; model: string };
+  gemini: { credentials: boolean; model: string };
+  ollama: { running: boolean; host: string; model: string; models: string[] };
 }
 
 interface State {
@@ -33,19 +36,20 @@ interface State {
   health: Health | null;
   /** What the user picked; 'none' means they disconnected. */
   chosen: Provider | 'none' | null;
-  /** Optional model override for Antigravity. */
   agyModel: string | null;
+  ollamaModel: string | null;
   signingIn: boolean;
   signInError: string | null;
 }
 
 const KEY = 'studio:provider';
 const AGY_MODEL_KEY = 'studio:agy-model';
+const OLLAMA_MODEL_KEY = 'studio:ollama-model';
+const VALID_PROVIDERS = new Set(['claude-code', 'antigravity', 'api', 'openai', 'gemini', 'ollama', 'none']);
 
 const readChosen = (): State['chosen'] => {
   const v = localStorage.getItem(KEY);
-  if (v === 'claude-code' || v === 'antigravity' || v === 'api' || v === 'none') return v;
-  return null;
+  return v && VALID_PROVIDERS.has(v) ? (v as State['chosen']) : null;
 };
 
 let state: State = {
@@ -53,6 +57,7 @@ let state: State = {
   health: null,
   chosen: readChosen(),
   agyModel: localStorage.getItem(AGY_MODEL_KEY) || null,
+  ollamaModel: localStorage.getItem(OLLAMA_MODEL_KEY) || null,
   signingIn: false,
   signInError: null,
 };
@@ -81,19 +86,30 @@ export function activeProvider(s: State = state): Provider | null {
   if (s.chosen === 'claude-code') return h.claudeCode.loggedIn ? 'claude-code' : null;
   if (s.chosen === 'antigravity') return h.antigravity.loggedIn ? 'antigravity' : null;
   if (s.chosen === 'api') return h.api.credentials ? 'api' : null;
-  // Nothing picked yet: an API credential set up on the server is used as before.
-  return h.api.credentials ? 'api' : null;
+  if (s.chosen === 'openai') return h.openai.credentials ? 'openai' : null;
+  if (s.chosen === 'gemini') return h.gemini.credentials ? 'gemini' : null;
+  if (s.chosen === 'ollama') return h.ollama.running && h.ollama.models.length > 0 ? 'ollama' : null;
+  // Nothing picked yet: an API key configured on the server is used automatically.
+  if (h.api.credentials) return 'api';
+  if (h.openai.credentials) return 'openai';
+  if (h.gemini.credentials) return 'gemini';
+  return null;
 }
 
 /** Optional model header for the active agent. */
 export function activeModel(s: State = state): string | undefined {
   const p = activeProvider(s);
-  if (p !== 'antigravity') return undefined;
-  const agy = s.health?.antigravity;
-  if (s.agyModel && (!agy?.models.length || agy.models.some((m) => m.id === s.agyModel))) {
-    return s.agyModel;
+  if (p === 'antigravity') {
+    const agy = s.health?.antigravity;
+    if (s.agyModel && (!agy?.models.length || agy.models.some((m) => m.id === s.agyModel))) return s.agyModel;
+    return agy?.model || undefined;
   }
-  return agy?.model || undefined;
+  if (p === 'ollama') {
+    const ol = s.health?.ollama;
+    if (s.ollamaModel && (!ol?.models.length || ol.models.includes(s.ollamaModel))) return s.ollamaModel;
+    return ol?.model || undefined;
+  }
+  return undefined;
 }
 
 /** Human-friendly label for the currently selected agent. */
@@ -102,6 +118,9 @@ export function activeAgentName(s: State = state): string {
   if (p === 'antigravity') return 'Antigravity';
   if (p === 'claude-code') return 'Claude Code';
   if (p === 'api') return 'Claude';
+  if (p === 'openai') return 'OpenAI';
+  if (p === 'gemini') return 'Gemini';
+  if (p === 'ollama') return 'Ollama';
   return 'AI';
 }
 
@@ -113,6 +132,9 @@ export async function refreshHealth(fresh = false): Promise<Health | null> {
       api: h.api ?? { credentials: !!h.credentials, model: h.model ?? '' },
       claudeCode: h.claudeCode ?? { installed: false, loggedIn: false, model: '' },
       antigravity: h.antigravity ?? { installed: false, loggedIn: false, model: '', models: [] },
+      openai: h.openai ?? { credentials: false, model: '' },
+      gemini: h.gemini ?? { credentials: false, model: '' },
+      ollama: h.ollama ?? { running: false, host: 'http://127.0.0.1:11434', model: '', models: [] },
     };
     set({ serverUp: true, health });
     return health;
@@ -182,9 +204,7 @@ export function selectClaudeCode() {
 }
 
 export function selectAntigravity() {
-  if (state.health?.antigravity.loggedIn) {
-    choose('antigravity');
-  }
+  if (state.health?.antigravity.loggedIn) choose('antigravity');
 }
 
 export function setAgyModel(model: string) {
@@ -193,5 +213,14 @@ export function setAgyModel(model: string) {
   set({ agyModel: model || null });
 }
 
+export function setOllamaModel(model: string) {
+  if (model) localStorage.setItem(OLLAMA_MODEL_KEY, model);
+  else localStorage.removeItem(OLLAMA_MODEL_KEY);
+  set({ ollamaModel: model || null });
+}
+
 export const useApiKey = () => choose('api');
+export const selectOpenAi = () => choose('openai');
+export const selectGemini = () => choose('gemini');
+export const selectOllama = () => choose('ollama');
 export const disconnect = () => choose('none');

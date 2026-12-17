@@ -7,6 +7,9 @@ const PROVIDER_LABEL: Record<string, string> = {
   'claude-code': 'Claude Code',
   antigravity: 'Antigravity',
   api: 'Claude API',
+  openai: 'OpenAI',
+  gemini: 'Gemini',
+  ollama: 'Ollama',
 };
 
 /** Compact header droplet pill showing estimated AI cooling water used, with a playful breakdown popover. */
