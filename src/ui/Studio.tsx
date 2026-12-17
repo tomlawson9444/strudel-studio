@@ -1,13 +1,25 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { describeChanges } from '../patch';
 import { detectLoopBars, trackBars, barsToSeconds, formatTime, MAX_LOOP_BARS } from '../strudel/length';
 import { AiProgress } from './AiProgress';
-import { ComparePanel, type CompareSlot } from './ComparePanel';
+import { ComparePanel } from './ComparePanel';
 import { Arranger } from './Arranger';
 import { SoundBrowser, applySoundToCode, type BrowserTab } from './SoundBrowser';
 import { SnippetsMenu } from './SnippetsMenu';
 import { Visualizer } from './Visualizer';
-import { discoverWebSounds, generateTrack, editTrack, improvePrompt, tweakLayer, validateAndRepair, type GenerateRequest } from '../ai';
+import { improvePrompt, type GenerateRequest } from '../ai';
+import {
+  clearCompareSession,
+  dismissJob,
+  startCompareSession,
+  startComposeJob,
+  startEditJob,
+  startRepairJob,
+  startTweakLayerJob,
+  stopCompareAll,
+  stopCompareOne,
+  stopJob,
+  useJobs,
+} from '../jobs';
 import { useCustomSamples } from '../samples';
 import type { CustomSound } from '../../shared/samples';
 import { play, stop, renderWav, renderWavBlob, onEvalError } from '../strudel/engine';
@@ -24,8 +36,7 @@ import { Wheel } from './Wheel';
 import { LaneStrip } from './Lane';
 import { CodeBox, highlight } from './CodeBox';
 import { useNowPlaying } from './usePlaying';
-import { activeAgentName, activeModel, useConnection } from '../connection';
-import type { Progress } from '../api';
+import { activeAgentName, useConnection } from '../connection';
 
 const EXAMPLES = [
   'Dusty lofi beat at 82 bpm with a jazzy Rhodes and soft vinyl hiss',
@@ -50,102 +61,37 @@ export interface StudioProps {
   canRedo: boolean;
   versions: Version[];
   restoreVersion: (v: Version) => void;
+  openTrack: (id: string) => void;
+  flashIds: string[];
   loadDemos: () => void;
   aiReady: boolean | null;
 }
 
 export function Studio(props: StudioProps) {
-  const { track, update, create } = props;
-  const [busy, setBusy] = useState<string | null>(null);
-  const [log, setLog] = useState<Progress[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const { track, create } = props;
+  const { jobs } = useJobs();
   const [issues, setIssues] = useState<LayerIssue[]>([]);
-  /** The request being worked on, shown in the conversation straight away. */
-  const [pending, setPending] = useState<string | null>(null);
-  /** Layers the last AI change touched: marked for a few seconds. */
-  const [flash, setFlash] = useState<{ ids: string[]; at: number } | null>(null);
 
-  const progress = (p: Progress) => setLog((l) => [...l.slice(-60), p]);
-  const [startedAt, setStartedAt] = useState(0);
-  const aborter = useRef<AbortController | null>(null);
-  const stopAi = () => aborter.current?.abort();
+  const trackRunning = !!track && jobs.some((j) => j.trackId === track.id && j.status === 'running');
 
-  async function runAi(label: string, fn: (signal: AbortSignal) => Promise<void>) {
-    const ac = new AbortController();
-    aborter.current = ac;
-    setBusy(label);
-    setError(null);
-    setStartedAt(Date.now());
-    setLog([{ type: 'status', text: label }]);
-    try {
-      await fn(ac.signal);
-    } catch (e) {
-      if (!ac.signal.aborted) setError((e as Error).message);
-    } finally {
-      aborter.current = null;
-      setBusy(null);
-      setPending(null);
-      setLog([]);
-    }
-  }
-
-  const compose = (req: GenerateRequest, huntWebSounds = false) =>
-    runAi(huntWebSounds ? 'Finding web sounds & composing…' : 'Composing…', async (signal) => {
-      if (huntWebSounds) {
-        const found = await discoverWebSounds(req, progress, signal);
-        if (found.added.length > 0) {
-          progress({ type: 'status', text: `Loaded ${found.added.length} web sound(s): ${found.added.map((s) => s.name).join(', ')}` });
-        }
-      }
-      const { track: t, repaired, remaining } = await generateTrack(req, progress, signal);
-      if (repaired.length || remaining.length) {
-        const last = t.chat[t.chat.length - 1];
-        last.changes = { added: [], changed: [], removed: [], ...(repaired.length ? { fixed: repaired } : {}), ...(remaining.length ? { problems: remaining.length } : {}) };
-      }
-      create(t);
-      setIssues(remaining);
-    });
+  const compose = (req: GenerateRequest, huntWebSounds = false) => {
+    startComposeJob(req, huntWebSounds);
+  };
 
   const ask = (instruction: string, label?: string) => {
     if (!track) return;
-    setPending(label ?? instruction);
-    return runAi('Working on your change…', async (signal) => {
-      const { track: t, remaining, changes, agent } = await editTrack(track, instruction, progress, signal, label);
-      update({ ...t, updatedAt: Date.now() }, `Chat: ${(label ?? instruction).slice(0, 44)}`, agent);
-      setIssues(remaining);
-      const ids = [...changes.added, ...changes.changed].map((c) => c.id);
-      if (ids.length) {
-        setFlash({ ids, at: Date.now() });
-        setTimeout(() => showLane(ids[0]), 120);
-      }
-    });
+    startEditJob(track, instruction, label);
   };
 
   const askLayer = (layer: Layer, instruction: string) => {
     if (!track) return;
-    setPending(`[${layer.name}] ${instruction}`);
-    return runAi(`Tweaking ${layer.name}…`, async (signal) => {
-      const { track: t, remaining, changes, agent } = await tweakLayer(track, layer, instruction, progress, signal);
-      update({ ...t, updatedAt: Date.now() }, `Layer ${layer.name}: ${instruction.slice(0, 36)}`, agent);
-      setIssues(remaining);
-      const ids = [...changes.added, ...changes.changed].map((c) => c.id);
-      if (ids.length) setFlash({ ids, at: Date.now() });
-    });
+    startTweakLayerJob(track, layer, instruction);
   };
 
-  const fixWithAi = () =>
-    track &&
-    runAi('Fixing the marked layers…', async (signal) => {
-      const { track: t, repaired, remaining } = await validateAndRepair(track, progress, signal);
-      const changes = { ...describeChanges(track, t), ...(remaining.length ? { problems: remaining.length } : {}) };
-      const text = repaired.length
-        ? `I fixed ${repaired.join(', ')} so ${repaired.length === 1 ? 'it plays' : 'they play'}, keeping the same musical idea.`
-        : 'I couldn\u2019t find a fix for the marked layers. Try describing what you want instead.';
-      update({ ...t, chat: [...t.chat, { role: 'ai', text, at: Date.now(), changes }] }, 'AI repair');
-      setIssues(remaining);
-      const ids = changes.changed.map((c) => c.id);
-      if (ids.length) setFlash({ ids, at: Date.now() });
-    });
+  const fixWithAi = () => {
+    if (!track) return;
+    startRepairJob(track);
+  };
 
   /** Ask the active AI agent to develop the track to a longer form. */
   const extend = (from: number | null, to: number) =>
@@ -155,19 +101,17 @@ export function Studio(props: StudioProps) {
     );
 
   useEffect(() => {
-    if (!flash) return;
-    const t = setTimeout(() => setFlash(null), 6000);
-    return () => clearTimeout(t);
-  }, [flash]);
+    if (props.flashIds.length) setTimeout(() => showLane(props.flashIds[0]), 120);
+  }, [props.flashIds]);
 
   // Re-check layers after manual edits (quietly, no AI).
   const layerKey = track?.layers.map((l) => l.code).join('\u0000');
   useEffect(() => {
-    if (!track || busy) return;
+    if (!track || trackRunning) return;
     const t = setTimeout(async () => setIssues(await validateLayers(track.layers, track.formBars)), 600);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layerKey, busy]);
+  }, [layerKey, trackRunning]);
 
   if (!track) {
     return (
@@ -175,13 +119,9 @@ export function Studio(props: StudioProps) {
         onCompose={compose}
         onCreate={create}
         onSaveMany={props.saveMany}
-        busy={busy}
-        log={log}
-        error={error}
+        onOpenTrack={props.openTrack}
         loadDemos={props.loadDemos}
         aiReady={props.aiReady}
-        startedAt={startedAt}
-        onStop={stopAi}
       />
     );
   }
@@ -194,14 +134,14 @@ export function Studio(props: StudioProps) {
           track={track}
           issues={issues}
           fixWithAi={fixWithAi}
-          busy={!!busy}
-          flash={flash?.ids ?? []}
+          busy={false}
+          flash={props.flashIds}
           onExtend={extend}
           onTweakLayer={askLayer}
         />
       </section>
       <aside className="studio-side">
-        <Chat track={track} onAsk={ask} busy={busy} pending={pending} log={log} error={error} aiReady={props.aiReady} startedAt={startedAt} onStop={stopAi} />
+        <Chat track={track} onAsk={ask} aiReady={props.aiReady} />
       </aside>
     </div>
   );
@@ -211,27 +151,20 @@ function ComposeView({
   onCompose,
   onCreate,
   onSaveMany,
-  busy,
-  log,
-  error,
+  onOpenTrack,
   loadDemos,
   aiReady,
-  startedAt,
-  onStop,
 }: {
   onCompose: (r: GenerateRequest, huntWebSounds?: boolean) => void;
   onCreate: (t: Track) => void;
   onSaveMany: (list: Track[], openMerge?: boolean) => void;
-  busy: string | null;
-  log: Progress[];
-  error: string | null;
+  onOpenTrack: (id: string) => void;
   loadDemos: () => void;
   aiReady: boolean | null;
-  startedAt: number;
-  onStop: () => void;
 }) {
   const connection = useConnection();
   const custom = useCustomSamples();
+  const { jobs, compare } = useJobs();
   const agentName = activeAgentName(connection);
   const bothAgentsReady = !!(connection.health?.claudeCode.loggedIn && connection.health?.antigravity.loggedIn);
   const [prompt, setPrompt] = useState('');
@@ -251,11 +184,8 @@ function ComposeView({
   const [proposal, setProposal] = useState<{ original: string; draft: string; meta: AiPromptImprove } | null>(null);
   const improveAborter = useRef<AbortController | null>(null);
 
-  // A/B agent comparison state.
-  const [comparePrompt, setComparePrompt] = useState<string | null>(null);
-  const [compareSlots, setCompareSlots] = useState<[CompareSlot, CompareSlot] | null>(null);
-  const compareAborters = useRef<Partial<Record<CompareSlot['id'], AbortController>>>({});
-  const compareBusy = !!compareSlots?.some((s) => s.busy);
+  const composeJobs = jobs.filter((j) => j.kind === 'compose' && j.status !== 'cancelled');
+  const compareBusy = !!compare?.slots.some((s) => s.busy);
 
   const buildReq = (text: string, overrides?: { genre?: string; bpm?: string; key?: string }): GenerateRequest => {
     const g = overrides?.genre ?? genre;
@@ -272,16 +202,14 @@ function ComposeView({
   };
 
   const go = (text: string, overrides?: { genre?: string; bpm?: string; key?: string }) => {
-    if (!text.trim() || busy || compareBusy || improving) return;
+    if (!text.trim() || improving) return;
     setProposal(null);
     setImproveErr(null);
-    setCompareSlots(null);
-    setComparePrompt(null);
     onCompose(buildReq(text, overrides), huntWeb);
   };
 
   const runImprove = async () => {
-    if (!prompt.trim() || busy || compareBusy || improving) return;
+    if (!prompt.trim() || improving) return;
     const ac = new AbortController();
     improveAborter.current = ac;
     setImproving(true);
@@ -328,41 +256,8 @@ function ComposeView({
   };
 
   const composeBoth = (text: string) => {
-    if (!text.trim() || busy || compareBusy) return;
-    const req = buildReq(text);
-    const agyModelId = activeModel(connection) ?? connection.health?.antigravity.model;
-    const agyLabel = connection.health?.antigravity.models.find((m) => m.id === agyModelId)?.label ?? agyModelId ?? 'default';
-    const now = Date.now();
-    const initial: [CompareSlot, CompareSlot] = [
-      { id: 'claude-code', title: 'Claude Code', subtitle: connection.health?.claudeCode.model || 'opus', busy: true, startedAt: now, log: [{ type: 'status', text: 'Composing…' }], track: null, error: null },
-      { id: 'antigravity', title: 'Antigravity', subtitle: agyLabel, busy: true, startedAt: now, log: [{ type: 'status', text: 'Composing…' }], track: null, error: null },
-    ];
-    setComparePrompt(req.prompt);
-    setCompareSlots(initial);
-
-    const patchSlot = (id: CompareSlot['id'], fn: (s: CompareSlot) => CompareSlot) =>
-      setCompareSlots((cur) => (cur ? (cur.map((s) => (s.id === id ? fn(s) : s)) as [CompareSlot, CompareSlot]) : cur));
-
-    (['claude-code', 'antigravity'] as const).forEach((id) => {
-      const ac = new AbortController();
-      compareAborters.current[id] = ac;
-      const opts =
-        id === 'antigravity'
-          ? { provider: 'antigravity' as const, model: agyModelId, agentLabel: `Antigravity · ${agyLabel}` }
-          : { provider: 'claude-code' as const, agentLabel: 'Claude Code' };
-      generateTrack(req, (p) => patchSlot(id, (s) => ({ ...s, log: [...s.log.slice(-40), p] })), ac.signal, opts)
-        .then(({ track }) => patchSlot(id, (s) => ({ ...s, busy: false, track })))
-        .catch((e) => {
-          if (ac.signal.aborted) patchSlot(id, (s) => ({ ...s, busy: false, error: 'Stopped.' }));
-          else patchSlot(id, (s) => ({ ...s, busy: false, error: (e as Error).message }));
-        });
-    });
-  };
-
-  const stopCompareOne = (id: CompareSlot['id']) => compareAborters.current[id]?.abort();
-  const stopCompareAll = () => {
-    stopCompareOne('claude-code');
-    stopCompareOne('antigravity');
+    if (!text.trim() || improving) return;
+    startCompareSession(buildReq(text), connection);
   };
 
   return (
@@ -444,7 +339,7 @@ function ComposeView({
                 type="button"
                 className="improve-btn"
                 aria-label="Improve prompt"
-                disabled={!!busy || compareBusy || improving || !prompt.trim()}
+                disabled={improving || !prompt.trim()}
                 onClick={() => void runImprove()}
                 title={`Have ${agentName} sharpen your prompt and let you approve it before sending`}
               >
@@ -454,7 +349,7 @@ function ComposeView({
                 <button
                   type="button"
                   className="compare-btn"
-                  disabled={!!busy || compareBusy || improving || !prompt.trim()}
+                  disabled={improving || !prompt.trim()}
                   onClick={() => composeBoth(prompt)}
                   title="Generate with Claude Code and Antigravity side by side and audition both"
                 >
@@ -464,10 +359,10 @@ function ComposeView({
               <button
                 type="submit"
                 className="primary compose-go"
-                disabled={!!busy || compareBusy || improving || !prompt.trim()}
-                title="Compose track (Ctrl + Enter)"
+                disabled={improving || !prompt.trim()}
+                title="Compose track (Ctrl + Enter) — runs in the background so you can keep working"
               >
-                {busy ? 'Composing…' : 'Compose'}
+                Compose
               </button>
             </div>
           </div>
@@ -528,35 +423,59 @@ function ComposeView({
         </div>
       )}
 
-      {(busy || error) && (
+      {composeJobs.length > 0 && (
         <div className="compose-progress">
-          {busy && <AiProgress log={log} startedAt={startedAt} title={`Composing “${prompt.trim()}”`} onStop={onStop} />}
-          {error && <p className="alert">{error}</p>}
+          {composeJobs.map((j) =>
+            j.status === 'running' ? (
+              <AiProgress key={j.id} log={j.log} startedAt={j.startedAt} title={j.title} onStop={() => stopJob(j.id)} />
+            ) : j.status === 'done' && j.resultTrackId ? (
+              <div key={j.id} className="job-done-banner">
+                <span>
+                  <strong>{j.resultTrackName}</strong> is ready ({j.agent})
+                </span>
+                <div className="job-actions">
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => {
+                      dismissJob(j.id);
+                      onOpenTrack(j.resultTrackId!);
+                    }}
+                  >
+                    Open track
+                  </button>
+                  <button type="button" className="icon-x" aria-label="Dismiss" onClick={() => dismissJob(j.id)} />
+                </div>
+              </div>
+            ) : (
+              <div key={j.id} className="job-alert-row">
+                <p className="alert">{j.error}</p>
+                <button type="button" className="icon-x" aria-label="Dismiss error" onClick={() => dismissJob(j.id)} />
+              </div>
+            ),
+          )}
         </div>
       )}
 
-      {compareSlots && comparePrompt && (
+      {compare && (
         <ComparePanel
-          prompt={comparePrompt}
-          slots={compareSlots}
+          prompt={compare.prompt}
+          slots={compare.slots}
           onStopOne={stopCompareOne}
           onStopAll={stopCompareAll}
           onKeep={(t) => {
-            setCompareSlots(null);
+            clearCompareSession();
             onCreate(t);
           }}
           onKeepBoth={(a, b) => {
-            setCompareSlots(null);
+            clearCompareSession();
             onSaveMany([a, b], false);
           }}
           onMixBoth={(a, b) => {
-            setCompareSlots(null);
+            clearCompareSession();
             onSaveMany([a, b], true);
           }}
-          onClose={() => {
-            stopCompareAll();
-            setCompareSlots(null);
-          }}
+          onClose={clearCompareSession}
         />
       )}
 
@@ -566,7 +485,7 @@ function ComposeView({
           <ul className="examples">
             {EXAMPLES.map((e) => (
               <li key={e}>
-                <button onClick={() => (setPrompt(e), go(e))} disabled={!!busy || compareBusy}>
+                <button onClick={() => (setPrompt(e), go(e))} disabled={improving}>
                   {e}
                 </button>
               </li>
@@ -1534,44 +1453,37 @@ function ChangeList({ changes: c }: { changes: TrackChanges }) {
 function Chat({
   track,
   onAsk,
-  busy,
-  pending,
-  log,
-  error,
   aiReady,
-  startedAt,
-  onStop,
 }: {
   track: Track;
   onAsk: (s: string) => void;
-  busy: string | null;
-  pending: string | null;
-  log: Progress[];
-  error: string | null;
   aiReady: boolean | null;
-  startedAt: number;
-  onStop: () => void;
 }) {
   const connection = useConnection();
+  const { jobs } = useJobs();
   const agentName = activeAgentName(connection);
+  const trackJobs = jobs.filter((j) => j.trackId === track.id && (j.status === 'running' || j.status === 'error'));
+  const runningJobs = trackJobs.filter((j) => j.status === 'running');
+  const errorJobs = trackJobs.filter((j) => j.status === 'error');
   const [text, setText] = useState('');
   const [improving, setImproving] = useState(false);
   const [improveErr, setImproveErr] = useState<string | null>(null);
   const [proposal, setProposal] = useState<{ original: string; draft: string; changes: string } | null>(null);
   const improveAborter = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement>(null);
+  const logCount = runningJobs.reduce((n, j) => n + j.log.length, 0);
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' });
-  }, [track.chat.length, log.length, pending, busy]);
+  }, [track.chat.length, runningJobs.length, logCount]);
   const send = (s: string) => {
-    if (!s.trim() || busy) return;
+    if (!s.trim()) return;
     setProposal(null);
     setImproveErr(null);
     onAsk(s.trim());
     setText('');
   };
   const runImprove = async () => {
-    if (!text.trim() || busy || improving) return;
+    if (!text.trim() || improving) return;
     const ac = new AbortController();
     improveAborter.current = ac;
     setImproving(true);
@@ -1619,7 +1531,7 @@ function Chat({
             </dl>
           </details>
         )}
-        {track.chat.length === 0 && !busy && (
+        {track.chat.length === 0 && runningJobs.length === 0 && (
           <p className="chat-empty">{agentName} can change this track for you: rewrite layers, add parts, change the groove. Pick a suggestion or describe what you want.</p>
         )}
         {track.chat.map((c, i) =>
@@ -1635,20 +1547,27 @@ function Chat({
             </div>
           ),
         )}
-        {pending && <p className="turn user">{pending}</p>}
-        {busy && <AiProgress log={log} startedAt={startedAt} onStop={onStop} compact />}
-        {error && <p className="alert">{error}</p>}
+        {runningJobs.map((j) => (
+          <div key={j.id} className="chat-job">
+            {j.pendingText && <p className="turn user">{j.pendingText}</p>}
+            <AiProgress log={j.log} startedAt={j.startedAt} onStop={() => stopJob(j.id)} compact />
+          </div>
+        ))}
+        {errorJobs.map((j) => (
+          <div key={j.id} className="job-alert-row">
+            <p className="alert">{j.error}</p>
+            <button type="button" className="icon-x" aria-label="Dismiss error" onClick={() => dismissJob(j.id)} />
+          </div>
+        ))}
         <div ref={end} />
       </div>
-      {!busy && (
-        <div className="ideas" aria-label="Suggestions">
-          {ideas.map((i) => (
-            <button key={i} onClick={() => send(i)}>
-              {i}
-            </button>
-          ))}
-        </div>
-      )}
+      <div className="ideas" aria-label="Suggestions">
+        {ideas.map((i) => (
+          <button key={i} onClick={() => send(i)}>
+            {i}
+          </button>
+        ))}
+      </div>
       {aiReady === false && (
         <p className="chat-note">
           To ask for changes, select Claude Code or Antigravity at the top right.
@@ -1720,13 +1639,13 @@ function Chat({
           <button
             type="button"
             className="improve-btn"
-            disabled={!!busy || improving || !text.trim()}
+            disabled={improving || !text.trim()}
             onClick={() => void runImprove()}
             title="Improve this edit prompt before sending"
           >
             ✦ Improve
           </button>
-          <button type="submit" className="primary" disabled={!!busy || improving || !text.trim()}>
+          <button type="submit" className="primary" disabled={improving || !text.trim()}>
             Send
           </button>
         </div>

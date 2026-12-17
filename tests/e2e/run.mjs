@@ -340,6 +340,54 @@ check('web sound search returns real playable candidates', (await page.locator('
 await page.screenshot({ path: join(shots, '10-web-sounds.png') });
 await page.getByRole('button', { name: 'Close sound browser' }).click();
 
+// Concurrent background AI jobs survive navigation across views (mocked SSE; makes no AI call).
+let genIdx = 0;
+await page.route('**/api/generate', async (route) => {
+  const n = ++genIdx;
+  await new Promise((r) => setTimeout(r, 1200));
+  const payload = {
+    plan: { reference: 'Test', instrumentation: '909', groove: 'Straight', harmony: 'A minor', form: '8 bars' },
+    name: `Parallel Track ${n}`,
+    bpm: 120,
+    key: 'A minor',
+    tags: ['parallel'],
+    formBars: 8,
+    layers: [{ name: 'Kick', role: 'drums', code: 's("bd*4")' }],
+    notes: `Generated parallel track ${n}.`,
+  };
+  await route.fulfill({
+    status: 200,
+    contentType: 'text/event-stream',
+    body: `event: result\ndata: ${JSON.stringify({
+      data: payload,
+      ms: 1200,
+      provider: 'claude-code',
+      usage: { inputTokens: 500, outputTokens: 200, thinkingTokens: 0, cacheReadTokens: 0 },
+    })}\n\n`,
+  });
+});
+await page.locator('#prompt').fill('first parallel idea');
+await page.getByRole('button', { name: 'Compose' }).click();
+await page.locator('#prompt').fill('second parallel idea');
+await page.getByRole('button', { name: 'Compose' }).click();
+await page.locator('button.jobs-btn.running').waitFor();
+check('allows multiple concurrent AI requests', (await page.locator('button.jobs-btn').textContent())?.includes('2 running'), await page.locator('button.jobs-btn').textContent());
+// Navigate away to Library while both are running; they must continue and finish in the background.
+await page.getByRole('button', { name: /^Library/ }).click();
+check('requests keep running after navigating to Library', (await page.locator('button.jobs-btn.running').textContent())?.includes('2 running'));
+await page.locator('button.jobs-btn.ready').waitFor({ timeout: 15000 });
+check('background requests finish without interrupting current view', (await page.locator('button.jobs-btn.ready').textContent())?.includes('2 ready') && (await page.locator('.library').count()) === 1);
+await page.locator('button.jobs-btn').click();
+await page.locator('.jobs-panel').waitFor();
+await page.screenshot({ path: join(shots, '12-jobs-panel.png') });
+await page.locator('.jobs-panel').getByRole('button', { name: 'Open' }).first().click();
+await page.locator('.track-name').waitFor();
+check('can open a background-finished track from Activity popover', /Parallel Track/.test(await page.locator('.track-name').inputValue()));
+await page.locator('button.jobs-btn').click();
+await page.getByRole('button', { name: 'Clear finished' }).click();
+await page.unroute('**/api/generate');
+await page.getByRole('button', { name: 'New track' }).click();
+
 // Switching agents only links the app to the local CLI; it makes no model call.
 const health = await (await fetch(URL.replace(/\/$/, '') + '/api/health')).json();
 if (health.claudeCode?.loggedIn && health.antigravity?.loggedIn) {

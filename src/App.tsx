@@ -8,6 +8,8 @@ import { useNowPlaying } from './ui/usePlaying';
 import { demoTracks } from './demo';
 import { Connect } from './ui/Connect';
 import { WaterTracker } from './ui/WaterTracker';
+import { JobsPill } from './ui/JobsPill';
+import { registerJobHooks } from './jobs';
 import { activeProvider, refreshHealth, useConnection } from './connection';
 import { refreshSamples } from './samples';
 import { uid, type Track } from '../shared/track';
@@ -30,7 +32,12 @@ export function App() {
   const [versions, setVersions] = useState<Version[]>([]);
   const [redoStack, setRedoStack] = useState<Track[]>([]);
   const [mergeInitial, setMergeInitial] = useState<MergeInitial | null>(null);
+  const [flash, setFlash] = useState<{ trackId: string; ids: string[]; at: number } | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const viewRef = useRef<View>(view);
+  const currentRef = useRef<Track | null>(current);
+  viewRef.current = view;
+  currentRef.current = current;
   const nowPlaying = useNowPlaying();
 
   useEffect(() => {
@@ -40,6 +47,37 @@ export function App() {
 
   const refresh = useCallback(async () => setTracks(await TrackStore.list()), []);
   const refreshVersions = useCallback(async (id: string) => setVersions(await TrackStore.versions(id)), []);
+
+  useEffect(() => {
+    registerJobHooks({
+      onTracksChanged: () => void refresh(),
+      onTrackUpdated: (t, touched) => {
+        if (currentRef.current?.id === t.id) {
+          setCurrent(t);
+          setRedoStack([]);
+          void refreshVersions(t.id);
+          if (touched?.length) setFlash({ trackId: t.id, ids: touched, at: Date.now() });
+        }
+      },
+      onTrackCreated: (t, originView) => {
+        const stillWaiting =
+          (originView === 'compose' && viewRef.current === 'studio' && currentRef.current === null) ||
+          (originView === 'merge' && viewRef.current === 'merge');
+        if (stillWaiting) {
+          setCurrent(t);
+          setVersions([]);
+          setRedoStack([]);
+          setView('studio');
+        }
+      },
+    });
+  }, [refresh, refreshVersions]);
+
+  useEffect(() => {
+    if (!flash) return;
+    const timer = setTimeout(() => setFlash(null), 6000);
+    return () => clearTimeout(timer);
+  }, [flash]);
 
   // Set once the last open track has been restored, so the effect below
   // doesn't forget it before it has been read.
@@ -210,6 +248,13 @@ export function App() {
               Playing {nowPlaying.label}
             </button>
           )}
+          <JobsPill
+            onOpenTrack={open}
+            onOpenCompare={() => {
+              setCurrent(null);
+              setView('studio');
+            }}
+          />
           <WaterTracker />
           <button
             type="button"
@@ -237,6 +282,8 @@ export function App() {
             canRedo={redoStack.length > 0}
             versions={versions}
             restoreVersion={restoreVersion}
+            openTrack={open}
+            flashIds={current && flash?.trackId === current.id ? flash.ids : []}
             loadDemos={loadDemos}
             aiReady={aiReady}
           />

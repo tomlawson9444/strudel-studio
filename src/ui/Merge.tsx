@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AiProgress } from './AiProgress';
-import { aiMerge } from '../ai';
+import { dismissJob, startMergeJob, stopJob, useJobs } from '../jobs';
 import { mixLayers, arrangeTracks, type MixPick } from '../merge/mixer';
 import { semitonesBetween } from '../merge/music';
 import { play, stop, getNowPlaying } from '../strudel/engine';
 import { compile } from '../strudel/compile';
 import type { Track } from '../../shared/track';
-import type { Progress } from '../api';
 import { ROLE_COLOR } from './roles';
 import { Wheel } from './Wheel';
 import { useNowPlaying } from './usePlaying';
@@ -166,30 +165,15 @@ function Preview({ track }: { track: Track }) {
 }
 const getPreviewing = () => getNowPlaying()?.id === 'merge-preview';
 
-function AiPanel({ mode, a, b, create }: { mode: 'blend' | 'style'; a: Track; b: Track; create: (t: Track) => void }) {
+function AiPanel({ mode, a, b, create: _create }: { mode: 'blend' | 'style'; a: Track; b: Track; create: (t: Track) => void }) {
   const [guidance, setGuidance] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [log, setLog] = useState<Progress[]>([]);
-  const [err, setErr] = useState<string | null>(null);
-  const [startedAt, setStartedAt] = useState(0);
-  const aborter = useRef<AbortController | null>(null);
-  const go = async () => {
-    const ac = new AbortController();
-    aborter.current = ac;
-    setBusy(true);
-    setErr(null);
-    setStartedAt(Date.now());
-    setLog([{ type: 'status', text: 'Merging…' }]);
-    try {
-      const { track } = await aiMerge(mode, a, b, guidance, (p) => setLog((l) => [...l.slice(-30), p]), ac.signal);
-      create(track);
-    } catch (e) {
-      if (!ac.signal.aborted) setErr((e as Error).message);
-    } finally {
-      setBusy(false);
-      setLog([]);
-    }
+  const { jobs } = useJobs();
+  const mergeJobs = jobs.filter((j) => j.kind === 'merge' && (j.status === 'running' || j.status === 'error'));
+
+  const go = () => {
+    startMergeJob(mode, a, b, guidance);
   };
+
   return (
     <div className="panel">
       <label className="block">
@@ -201,18 +185,19 @@ function AiPanel({ mode, a, b, create }: { mode: 'blend' | 'style'; a: Track; b:
           placeholder={mode === 'blend' ? "Keep A's drums, B's chords; land around 124 bpm" : 'Lean into the reverb and swing'}
         />
       </label>
-      <button className="primary" onClick={go} disabled={busy}>
-        {busy ? 'Merging…' : mode === 'blend' ? 'Blend with AI' : 'Transfer the style'}
+      <button className="primary" onClick={go}>
+        {mode === 'blend' ? 'Blend with AI' : 'Transfer the style'}
       </button>
-      {busy && (
-        <AiProgress
-          log={log}
-          startedAt={startedAt}
-          title={mode === 'blend' ? `Blending “${a.name}” and “${b.name}”` : `Playing “${a.name}” in the style of “${b.name}”`}
-          onStop={() => aborter.current?.abort()}
-        />
+      {mergeJobs.map((j) =>
+        j.status === 'running' ? (
+          <AiProgress key={j.id} log={j.log} startedAt={j.startedAt} title={j.title} onStop={() => stopJob(j.id)} />
+        ) : (
+          <div key={j.id} className="job-alert-row">
+            <p className="alert">{j.error}</p>
+            <button type="button" className="icon-x" aria-label="Dismiss error" onClick={() => dismissJob(j.id)} />
+          </div>
+        ),
       )}
-      {err && <p className="alert">{err}</p>}
     </div>
   );
 }
