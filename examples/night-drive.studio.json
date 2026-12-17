@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "id": "a",
+  "name": "Night Drive",
+  "bpm": 120,
+  "key": "A minor",
+  "tags": [
+    "test"
+  ],
+  "layers": [
+    {
+      "id": "Kick",
+      "name": "Kick",
+      "role": "drums",
+      "code": "s(\"bd*4\").bank(\"RolandTR909\")",
+      "gain": 1,
+      "muted": false,
+      "solo": false
+    },
+    {
+      "id": "Hats",
+      "name": "Hats",
+      "role": "drums",
+      "code": "s(\"[~ hh]*4\").bank(\"RolandTR909\").gain(0.5)",
+      "gain": 1,
+      "muted": false,
+      "solo": false
+    },
+    {
+      "id": "Bass",
+      "name": "Bass",
+      "role": "bass",
+      "code": "note(\"<a1 a1 f1 g1>*4\").s(\"sawtooth\").lpf(sine.range(300,1200).slow(8)).decay(0.15).sustain(0)",
+      "gain": 1,
+      "muted": false,
+      "solo": false
+    },
+    {
+      "id": "Chords",
+      "name": "Chords",
+      "role": "chords",
+      "code": "chord(\"<Am7 F^7 G Em7>\").voicing().s(\"triangle\").gain(0.35).room(0.4)",
+      "gain": 1,
+      "muted": false,
+      "solo": false
+    }
+  ],
+  "chat": [],
+  "createdAt": 1,
+  "updatedAt": 1
+}

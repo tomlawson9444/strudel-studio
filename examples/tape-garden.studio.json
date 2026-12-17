@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "b",
+  "name": "Tape Garden",
+  "bpm": 84,
+  "key": "D minor",
+  "tags": [
+    "test"
+  ],
+  "layers": [
+    {
+      "id": "Drums",
+      "name": "Drums",
+      "role": "drums",
+      "code": "s(\"bd ~ [~ bd] ~, ~ sd ~ sd\").gain(0.9)",
+      "gain": 1,
+      "muted": false,
+      "solo": false
+    },
+    {
+      "id": "Keys",
+      "name": "Keys",
+      "role": "pad",
+      "code": "note(\"<[d3,f3,a3] [bb2,d3,f3]>\").s(\"piano\").gain(0.5).room(0.5)",
+      "gain": 1,
+      "muted": false,
+      "solo": false
+    }
+  ],
+  "chat": [],
+  "createdAt": 1,
+  "updatedAt": 1
+}

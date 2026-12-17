@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<rect x="8" y="8" width="240" height="240" rx="56" fill="#1E1B33"/>
+<path d="M128.0,36.0 A92,92 0 0 1 144.0,218.6" stroke="#8A6FC4" stroke-width="14" fill="none" stroke-linecap="butt"/>
+<path d="M120.0,219.6 A92,92 0 0 1 120.0,36.4" stroke="#8A6FC4" stroke-width="14" fill="none" stroke-linecap="butt"/>
+<path d="M128.0,56.0 A72,72 0 0 1 198.9,115.5" stroke="#2F5FB3" stroke-width="14" fill="none" stroke-linecap="butt"/>
+<path d="M199.7,134.3 A72,72 0 0 1 140.5,198.9" stroke="#2F5FB3" stroke-width="14" fill="none" stroke-linecap="butt"/>
+<path d="M121.7,199.7 A72,72 0 0 1 57.1,140.5" stroke="#2F5FB3" stroke-width="14" fill="none" stroke-linecap="butt"/>
+<path d="M56.3,121.7 A72,72 0 0 1 115.5,57.1" stroke="#2F5FB3" stroke-width="14" fill="none" stroke-linecap="butt"/>
+<path d="M128.0,76.0 A52,52 0 0 1 147.5,79.8" stroke="#C8423B" stroke-width="14" fill="none" stroke-linecap="butt"/>
+<path d="M180.0,128.0 A52,52 0 0 1 176.2,147.5" stroke="#C8423B" stroke-width="14" fill="none" stroke-linecap="butt"/>
+<path d="M128.0,180.0 A52,52 0 0 1 108.5,176.2" stroke="#C8423B" stroke-width="14" fill="none" stroke-linecap="butt"/>
+<path d="M76.0,128.0 A52,52 0 0 1 79.8,108.5" stroke="#C8423B" stroke-width="14" fill="none" stroke-linecap="butt"/>
+<path d="M164.8,91.2 A52,52 0 0 1 173.9,103.6" stroke="#E09A94" stroke-width="14" fill="none" stroke-linecap="butt"/>
+<path d="M164.8,164.8 A52,52 0 0 1 152.4,173.9" stroke="#E09A94" stroke-width="14" fill="none" stroke-linecap="butt"/>
+<path d="M91.2,164.8 A52,52 0 0 1 82.1,152.4" stroke="#E09A94" stroke-width="14" fill="none" stroke-linecap="butt"/>
+<path d="M91.2,91.2 A52,52 0 0 1 103.6,82.1" stroke="#E09A94" stroke-width="14" fill="none" stroke-linecap="butt"/>
+<path d="M128.0,96.0 A32,32 0 1 1 122.4,96.5" stroke="#1F8A7E" stroke-width="14" fill="none" stroke-linecap="butt"/>
+<line x1="128" y1="128" x2="216.5" y2="66.1" stroke="#F1EFFA" stroke-width="6" stroke-linecap="round"/>
+<circle cx="128" cy="128" r="9" fill="#F1EFFA"/>
+</svg>
